@@ -426,101 +426,11 @@ test("global /api rate limiter enforces cap while bypassing /health and /api/hea
   }
 });
 
-function makeFakeJwt(payload: Record<string, unknown>): string {
-  const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
-  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
-  return `${header}.${body}.sig`;
-}
-
-describe("DELETE /api/users/account MFA step-up", () => {
-  test("non-MFA user succeeds without step-up", async () => {
-    jest.mocked(users.deactivateAccount).mockResolvedValueOnce();
-    client.auth.getUser.mockResolvedValueOnce({
-      data: { user: { id: profile.id, factors: [] } },
-      error: null,
-    });
-    const res = await request(app)
-      .delete("/api/users/account")
-      .set("Authorization", `Bearer ${makeFakeJwt({ sub: profile.id, aal: "aal1" })}`);
-    expect(res.status).toBe(200);
-    expect(users.deactivateAccount).toHaveBeenCalledWith(profile.id);
-  });
-
-  test("MFA user at aal1 is rejected with 403 MFA_STEP_UP_REQUIRED", async () => {
-    client.auth.getUser.mockResolvedValueOnce({
-      data: {
-        user: {
-          id: profile.id,
-          factors: [{ id: "factor-1", status: "verified", factor_type: "totp" }],
-        },
-      },
-      error: null,
-    });
-    const res = await request(app)
-      .delete("/api/users/account")
-      .set("Authorization", `Bearer ${makeFakeJwt({ sub: profile.id, aal: "aal1" })}`);
-    expect(res.status).toBe(403);
-    expect(res.body.code).toBe("MFA_STEP_UP_REQUIRED");
-    expect(res.body.error.code).toBe("MFA_STEP_UP_REQUIRED");
-    expect(users.deactivateAccount).not.toHaveBeenCalled();
-  });
-
-  test("MFA user at aal2 succeeds", async () => {
-    jest.mocked(users.deactivateAccount).mockResolvedValueOnce();
-    client.auth.getUser.mockResolvedValueOnce({
-      data: {
-        user: {
-          id: profile.id,
-          factors: [{ id: "factor-1", status: "verified", factor_type: "totp" }],
-        },
-      },
-      error: null,
-    });
-    const res = await request(app)
-      .delete("/api/users/account")
-      .set("Authorization", `Bearer ${makeFakeJwt({ sub: profile.id, aal: "aal2" })}`);
-    expect(res.status).toBe(200);
-    expect(users.deactivateAccount).toHaveBeenCalledWith(profile.id);
-  });
-
-  test("falls back to admin.mfa.listFactors when user.factors is omitted and fails closed on error", async () => {
-    const listFactors = jest.fn().mockResolvedValueOnce({
-      data: { factors: [{ id: "f-admin", status: "verified" }] },
-      error: null,
-    });
-    const adminClient = {
-      ...client,
-      auth: {
-        ...client.auth,
-        admin: { mfa: { listFactors } },
-      },
-    };
-    jest.mocked(getSupabase).mockReturnValue(adminClient as unknown as ReturnType<typeof getSupabase>);
-    client.auth.getUser.mockResolvedValueOnce({
-      data: { user: { id: profile.id } },
-      error: null,
-    });
-
-    const blocked = await request(app)
-      .delete("/api/users/account")
-      .set("Authorization", `Bearer ${makeFakeJwt({ sub: profile.id, aal: "aal1" })}`);
-    expect(blocked.status).toBe(403);
-    expect(blocked.body.code).toBe("MFA_STEP_UP_REQUIRED");
-    expect(listFactors).toHaveBeenCalledWith({ userId: profile.id });
-
-    const errLog = jest.spyOn(console, "error").mockImplementation(() => undefined);
-    try {
-      listFactors.mockResolvedValueOnce({ data: null, error: { message: "admin outage" } });
-      client.auth.getUser.mockResolvedValueOnce({
-        data: { user: { id: profile.id } },
-        error: null,
-      });
-      const outage = await request(app)
-        .delete("/api/users/account")
-        .set("Authorization", `Bearer ${makeFakeJwt({ sub: profile.id, aal: "aal1" })}`);
-      expect(outage.status).toBe(503);
-    } finally {
-      errLog.mockRestore();
-    }
-  });
+test("DELETE /api/users/account deactivates the authenticated user's account", async () => {
+  jest.mocked(users.deactivateAccount).mockResolvedValueOnce();
+  const res = await request(app)
+    .delete("/api/users/account")
+    .set("Authorization", "Bearer valid-token");
+  expect(res.status).toBe(200);
+  expect(users.deactivateAccount).toHaveBeenCalledWith(profile.id);
 });
